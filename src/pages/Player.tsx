@@ -42,7 +42,9 @@ export default function Player(props: Props) {
   const title = currentItem.title;
   const channelTitle = currentItem.channelTitle;
   const track = useMemo(() => getTrackInfo(title, channelTitle), [title, channelTitle]);
-  const monochromeUrl = `https://monochrome.st/search/${encodeURIComponent(track.search || title)}`;
+  const monochromeUrl = track.search
+    ? `https://monochrome.st/search/${encodeURIComponent(track.search)}`
+    : "https://monochrome.st/";
 
   const yt = useYouTubeIframe(currentVideoId, {
     onEnded: props.onNext,
