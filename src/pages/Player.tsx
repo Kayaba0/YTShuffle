@@ -180,7 +180,7 @@ export default function Player(props: Props) {
   return (
     <div className={[
       "mx-auto flex w-full flex-col gap-4 pb-6",
-      hasSidebar ? "lg:grid lg:grid-rows-[auto_auto_1fr]" : "max-w-5xl",
+      hasSidebar ? "lg:grid" : "max-w-5xl",
       showMonochrome
         ? "lg:grid-cols-[minmax(0,1fr)_minmax(25rem,45%)]"
         : "max-w-6xl lg:grid-cols-[minmax(0,1fr)_minmax(17rem,30%)]",
@@ -195,7 +195,7 @@ export default function Player(props: Props) {
         <FiArrowLeft className="text-[20px] text-white/80" />
       </button>
 
-      <div className="rounded-[28px] border border-white/10 bg-white/5 shadow-glass backdrop-blur-glass p-4 md:p-6">
+      <div className="rounded-[28px] border border-white/10 bg-white/5 shadow-glass backdrop-blur-glass p-4 md:p-6 lg:col-start-1 lg:row-start-2">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
             <div className="mt-1 font-semibold tracking-tight truncate">
@@ -261,8 +261,8 @@ export default function Player(props: Props) {
           id="monochrome-panel"
           aria-label="Monochrome"
           className={[
-            "min-w-0 self-start overflow-hidden rounded-[28px] border border-white/10 bg-white/5 shadow-glass lg:col-start-2 lg:row-start-2",
-            !showLyrics && "lg:row-span-2",
+            "min-w-0 overflow-hidden rounded-[28px] border border-white/10 bg-white/5 shadow-glass lg:col-start-2 lg:row-start-2 lg:grid lg:grid-rows-[auto_minmax(0,1fr)]",
+            showLyrics ? "lg:row-span-3" : "lg:row-span-2",
           ].filter(Boolean).join(" ")}
         >
           <div className="flex items-center justify-between gap-2 px-4 py-2">
@@ -272,11 +272,11 @@ export default function Player(props: Props) {
                 href={monochromeUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                title="Apri la ricerca in una nuova scheda"
-                aria-label="Apri Monochrome in una nuova scheda"
-                className="grid h-9 w-9 place-items-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
+                title="Apri Monochrome nel browser con il tuo account"
+                className="inline-flex min-h-9 items-center gap-2 rounded-xl px-2 text-xs text-white/75 hover:bg-white/10 hover:text-white"
               >
-                <FiExternalLink />
+                <FiExternalLink aria-hidden="true" />
+                Apri con il tuo account
               </a>
               <button
                 type="button"
@@ -289,24 +289,32 @@ export default function Player(props: Props) {
               </button>
             </div>
           </div>
-          <iframe
-            title="Ricerca e riproduzione su Monochrome"
-            src={monochromeUrl}
-            allow="autoplay; encrypted-media"
-            className="block h-[min(74vh,720px)] min-h-[26rem] w-full border-0 bg-neutral-950"
-          />
+          <div className="relative h-[min(74vh,720px)] min-h-[26rem] lg:h-auto lg:min-h-0">
+            <iframe
+              title="Ricerca e riproduzione su Monochrome"
+              src={monochromeUrl}
+              allow="autoplay; encrypted-media"
+              className="absolute inset-0 h-full w-full border-0 bg-neutral-950"
+            />
+          </div>
         </aside>
       )}
 
       {showLyrics && (
         <aside aria-label="Testo del brano" className={[
-          "relative min-w-0 lg:col-start-2",
-          showMonochrome ? "lg:row-start-3" : "lg:row-start-2 lg:row-span-2",
+          "relative min-w-0",
+          showMonochrome ? "lg:col-start-1 lg:row-start-3" : "lg:col-start-2 lg:row-start-2 lg:row-span-2",
         ].join(" ")}>
-          <div className="rounded-[28px] border border-white/10 bg-white/5 shadow-glass backdrop-blur-glass p-4 md:p-5 lg:absolute lg:inset-0">
+          <div className={[
+            "rounded-[28px] border border-white/10 bg-white/5 shadow-glass backdrop-blur-glass p-4 md:p-5",
+            !showMonochrome && "lg:absolute lg:inset-0",
+          ].filter(Boolean).join(" ")}>
             <div
               ref={lyricsScrollRef}
-              className="relative max-h-[60vh] overflow-y-auto overscroll-contain pr-2 lg:h-full lg:max-h-none"
+              className={[
+                "relative max-h-[60vh] overflow-y-auto overscroll-contain pr-2",
+                !showMonochrome && "lg:h-full lg:max-h-none",
+              ].filter(Boolean).join(" ")}
             >
               {!result ? (
                 <p role="status" className="text-sm text-white/60">Caricamento del testo…</p>
@@ -343,7 +351,10 @@ export default function Player(props: Props) {
         </aside>
       )}
 
-      <div className="rounded-[28px] border border-white/10 bg-white/5 shadow-glass backdrop-blur-glass p-4 md:p-6">
+      <div className={[
+        "rounded-[28px] border border-white/10 bg-white/5 shadow-glass backdrop-blur-glass p-4 md:p-6 lg:col-start-1",
+        showMonochrome && showLyrics ? "lg:row-start-4" : "lg:row-start-3",
+      ].join(" ")}>
         <div className="flex items-end justify-between gap-4">
           <div>
             <div className="text-sm font-semibold tracking-tight">Video list</div>
