@@ -2,11 +2,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
   FiArrowLeft,
+  FiExternalLink,
   FiSkipBack,
   FiSkipForward,
   FiPlay,
   FiPause,
   FiShuffle,
+  FiX,
 } from "react-icons/fi";
 import type { PlaylistItem } from "../types/youtube";
 import { useYouTubeIframe } from "../lib/useYouTubeIframe";
@@ -38,6 +40,7 @@ export default function Player(props: Props) {
   const currentItem = items.find((x) => x.videoId === currentVideoId) ?? items[0];
 
   const [showLyrics, setShowLyrics] = useState(false);
+  const [showMonochrome, setShowMonochrome] = useState(false);
   const [lyricsResult, setLyricsResult] = useState<LyricsResult | null>(null);
   const title = currentItem.title;
   const channelTitle = currentItem.channelTitle;
@@ -47,9 +50,15 @@ export default function Player(props: Props) {
     : "https://monochrome.st/";
 
   const yt = useYouTubeIframe(currentVideoId, {
-    onEnded: props.onNext,
-    onError: props.onNext,
+    autoplay: !showMonochrome,
+    onEnded: showMonochrome ? undefined : props.onNext,
+    onError: showMonochrome ? undefined : props.onNext,
   });
+
+  useLayoutEffect(() => {
+    const mount = yt.mountRef.current;
+    if (mount) mount.inert = showMonochrome;
+  }, [yt.mountRef, showMonochrome]);
 
   const orderedList = useMemo(() => {
     const map = new Map(items.map((x) => [x.videoId, x]));
@@ -157,10 +166,24 @@ export default function Player(props: Props) {
     setShowLyrics(!showLyrics);
   }
 
+  function toggleYouTube() {
+    if (showMonochrome) {
+      setShowMonochrome(false);
+      yt.play();
+    } else {
+      yt.toggle();
+    }
+  }
+
+  const hasSidebar = showLyrics || showMonochrome;
+
   return (
     <div className={[
-      "mx-auto flex w-full max-w-5xl flex-col gap-4 pb-6",
-      showLyrics && "lg:grid lg:max-w-7xl lg:grid-cols-[minmax(0,1fr)_minmax(17rem,30%)] lg:grid-rows-[auto_auto_1fr]",
+      "mx-auto flex w-full flex-col gap-4 pb-6",
+      hasSidebar ? "lg:grid lg:grid-rows-[auto_auto_1fr]" : "max-w-5xl",
+      showMonochrome
+        ? "lg:grid-cols-[minmax(0,1fr)_minmax(25rem,45%)]"
+        : "max-w-6xl lg:grid-cols-[minmax(0,1fr)_minmax(17rem,30%)]",
     ].filter(Boolean).join(" ")}>
       <button
         type="button"
@@ -209,9 +232,9 @@ export default function Player(props: Props) {
           <div className="inline-flex w-fit items-center gap-1 rounded-2xl border border-white/10 bg-black/20 p-1.5 sm:col-start-2 sm:gap-2 sm:p-2">
             <GlassIconButton onClick={props.onPrev} label="Prev" icon={<FiSkipBack />} tone="cool" />
             <GlassIconButton
-              onClick={yt.toggle}
-              label={yt.isPlaying ? "Pause" : "Play"}
-              icon={yt.isPlaying ? <FiPause /> : <FiPlay />}
+              onClick={toggleYouTube}
+              label={showMonochrome ? "Riproduci su YouTube" : yt.isPlaying ? "Pause" : "Play"}
+              icon={yt.isPlaying && !showMonochrome ? <FiPause /> : <FiPlay />}
               tone="hot"
               big
             />
@@ -219,21 +242,67 @@ export default function Player(props: Props) {
             <div className="h-7 w-px bg-white/10 sm:mx-1" />
             <GlassIconButton onClick={props.onReshuffle} label="Reshuffle" icon={<FiShuffle />} tone="purple" />
           </div>
-          <a
-            href={monochromeUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="Cerca il brano su Monochrome (nuova scheda)"
-            title="Cerca il brano su Monochrome"
-            className="inline-flex h-10 w-10 items-center justify-center justify-self-end rounded-2xl border border-white/10 bg-black/35 transition hover:bg-white/10"
+          <button
+            type="button"
+            onClick={() => setShowMonochrome((visible) => !visible)}
+            aria-label="Pannello Monochrome"
+            aria-expanded={showMonochrome}
+            aria-controls={showMonochrome ? "monochrome-panel" : undefined}
+            title={showMonochrome ? "Chiudi Monochrome" : "Apri Monochrome"}
+            className="inline-flex h-10 w-10 items-center justify-center justify-self-end rounded-2xl border border-white/10 bg-black/35 transition hover:bg-white/10 aria-expanded:border-white/30 aria-expanded:bg-white/10"
           >
             <img src="/monochrome.svg" alt="" className="h-[21px] w-[21px]" />
-          </a>
+          </button>
         </div>
       </div>
 
+      {showMonochrome && (
+        <aside
+          id="monochrome-panel"
+          aria-label="Monochrome"
+          className={[
+            "min-w-0 self-start overflow-hidden rounded-[28px] border border-white/10 bg-white/5 shadow-glass lg:col-start-2 lg:row-start-2",
+            !showLyrics && "lg:row-span-2",
+          ].filter(Boolean).join(" ")}
+        >
+          <div className="flex items-center justify-between gap-2 px-4 py-2">
+            <h2 className="text-sm font-semibold">Monochrome</h2>
+            <div className="flex items-center gap-1">
+              <a
+                href={monochromeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Apri la ricerca in una nuova scheda"
+                aria-label="Apri Monochrome in una nuova scheda"
+                className="grid h-9 w-9 place-items-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
+              >
+                <FiExternalLink />
+              </a>
+              <button
+                type="button"
+                onClick={() => setShowMonochrome(false)}
+                title="Chiudi Monochrome"
+                aria-label="Chiudi Monochrome"
+                className="grid h-9 w-9 place-items-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
+              >
+                <FiX />
+              </button>
+            </div>
+          </div>
+          <iframe
+            title="Ricerca e riproduzione su Monochrome"
+            src={monochromeUrl}
+            allow="autoplay; encrypted-media"
+            className="block h-[min(74vh,720px)] min-h-[26rem] w-full border-0 bg-neutral-950"
+          />
+        </aside>
+      )}
+
       {showLyrics && (
-        <aside aria-label="Testo del brano" className="relative min-w-0 lg:col-start-2 lg:row-start-2 lg:row-span-2">
+        <aside aria-label="Testo del brano" className={[
+          "relative min-w-0 lg:col-start-2",
+          showMonochrome ? "lg:row-start-3" : "lg:row-start-2 lg:row-span-2",
+        ].join(" ")}>
           <div className="rounded-[28px] border border-white/10 bg-white/5 shadow-glass backdrop-blur-glass p-4 md:p-5 lg:absolute lg:inset-0">
             <div
               ref={lyricsScrollRef}

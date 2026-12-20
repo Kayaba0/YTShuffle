@@ -8,6 +8,7 @@ declare global {
 }
 
 type Options = {
+  autoplay?: boolean;
   onEnded?: () => void;
   onError?: () => void;
 };
@@ -38,9 +39,10 @@ function loadYouTubeIframeApi(): Promise<void> {
 }
 
 export function useYouTubeIframe(videoId: string, options?: Options): PlayerApi {
+  const autoplay = options?.autoplay ?? true;
   const mountRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<any>(null);
-  const pendingVideoIdRef = useRef<string | null>(null);
+  const requestedVideoIdRef = useRef<string | null>(null);
   const onEndedRef = useRef(options?.onEnded);
   const onErrorRef = useRef(options?.onError);
 
@@ -70,22 +72,13 @@ export function useYouTubeIframe(videoId: string, options?: Options): PlayerApi 
         width: "100%",
         height: "100%",
         playerVars: {
-          autoplay: 1,
+          autoplay: 0,
           rel: 0,
           modestbranding: 1,
           playsinline: 1,
         },
         events: {
-          onReady: () => {
-            setIsReady(true);
-            const pending = pendingVideoIdRef.current;
-            if (pending) {
-              pendingVideoIdRef.current = null;
-              try {
-                playerRef.current?.loadVideoById(pending);
-              } catch {}
-            }
-          },
+          onReady: () => setIsReady(true),
           onStateChange: (e: any) => {
             try {
               const t = Number(playerRef.current?.getCurrentTime?.() ?? 0);
@@ -93,7 +86,7 @@ export function useYouTubeIframe(videoId: string, options?: Options): PlayerApi 
             } catch {}
 
             if (e.data === 1) setIsPlaying(true);
-            if (e.data === 2) setIsPlaying(false);
+            if (e.data === 2 || e.data === 5) setIsPlaying(false);
             if (e.data === 0) {
               setIsPlaying(false);
               setCurrentTime(0);
@@ -117,31 +110,27 @@ export function useYouTubeIframe(videoId: string, options?: Options): PlayerApi 
         playerRef.current?.destroy();
       } catch {}
       playerRef.current = null;
+      requestedVideoIdRef.current = null;
     };
   }, []);
 
   useEffect(() => {
-    if (!videoId) return;
-    if (!playerRef.current) return;
-
-    if (!isReady) {
-      pendingVideoIdRef.current = videoId;
-      return;
-    }
-
-    setCurrentTime(0);
+    const player = playerRef.current;
+    if (!videoId || !player || !isReady) return;
 
     try {
-      const current = playerRef.current?.getVideoData?.()?.video_id as string | undefined;
-      if (current !== videoId) {
-        playerRef.current.loadVideoById(videoId);
+      if (requestedVideoIdRef.current === videoId) {
+        if (!autoplay) player.pauseVideo();
+        return;
       }
-    } catch {
-      try {
-        playerRef.current.loadVideoById(videoId);
-      } catch {}
-    }
-  }, [videoId, isReady]);
+
+      setCurrentTime(0);
+      setIsPlaying(false);
+      if (autoplay) player.loadVideoById(videoId);
+      else player.cueVideoById(videoId);
+      requestedVideoIdRef.current = videoId;
+    } catch {}
+  }, [videoId, isReady, autoplay]);
 
   useEffect(() => {
     if (!isReady || !playerRef.current) return;

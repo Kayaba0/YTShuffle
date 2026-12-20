@@ -188,7 +188,10 @@ export default function App() {
         ))}
       </div>
 
-      <div className="max-w-6xl mx-auto px-4 pt-0 pb-6 md:pb-8">
+      <div className={[
+        "mx-auto px-4 pt-0 pb-6 md:pb-8",
+        state.screen === "player" ? "max-w-[96rem]" : "max-w-6xl",
+      ].join(" ")}>
 
         {globalError && (
           <div className="mt-4 rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-100">
