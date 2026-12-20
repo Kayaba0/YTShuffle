@@ -16,26 +16,25 @@ type PlayerApi = {
   isReady: boolean;
   isPlaying: boolean;
   currentTime: number;
+  duration: number;
   play: () => void;
   pause: () => void;
   toggle: () => void;
   mountRef: React.RefObject<HTMLDivElement>;
 };
 
-function loadYouTubeIframeApi(): Promise<void> {
-  return new Promise((resolve) => {
-    if (window.YT && window.YT.Player) {
-      resolve();
-      return;
-    }
+let apiLoading: Promise<void> | undefined;
 
+function loadYouTubeIframeApi(): Promise<void> {
+  if (window.YT?.Player) return Promise.resolve();
+  apiLoading ??= new Promise((resolve) => {
     const tag = document.createElement("script");
     tag.src = "https://www.youtube.com/iframe_api";
     tag.async = true;
-    document.head.appendChild(tag);
-
     window.onYouTubeIframeAPIReady = () => resolve();
+    document.head.appendChild(tag);
   });
+  return apiLoading;
 }
 
 export function useYouTubeIframe(videoId: string, options?: Options): PlayerApi {
@@ -48,6 +47,8 @@ export function useYouTubeIframe(videoId: string, options?: Options): PlayerApi 
   const [isReady, setIsReady] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
+  const [mediaDuration, setMediaDuration] = useState({ videoId: "", seconds: 0 });
+  const duration = mediaDuration.videoId === videoId ? mediaDuration.seconds : 0;
 
   useEffect(() => {
     onEndedRef.current = options?.onEnded;
@@ -55,14 +56,19 @@ export function useYouTubeIframe(videoId: string, options?: Options): PlayerApi 
   }, [options?.onEnded, options?.onError]);
 
   useEffect(() => {
+    let active = true;
     async function init() {
       if (!videoId) return;
       await loadYouTubeIframeApi();
-      if (!mountRef.current) return;
+      if (!active || !mountRef.current) return;
       if (playerRef.current) return;
 
-      playerRef.current = new window.YT.Player(mountRef.current, {
+      const mount = document.createElement("div");
+      mountRef.current.appendChild(mount);
+      playerRef.current = new window.YT.Player(mount, {
         videoId,
+        width: "100%",
+        height: "100%",
         playerVars: {
           autoplay: 1,
           rel: 0,
@@ -102,6 +108,7 @@ export function useYouTubeIframe(videoId: string, options?: Options): PlayerApi 
     }
 
     init();
+    return () => { active = false; };
   }, [videoId]);
 
   useEffect(() => {
@@ -109,6 +116,7 @@ export function useYouTubeIframe(videoId: string, options?: Options): PlayerApi 
       try {
         playerRef.current?.destroy();
       } catch {}
+      playerRef.current = null;
     };
   }, []);
 
@@ -143,9 +151,20 @@ export function useYouTubeIframe(videoId: string, options?: Options): PlayerApi 
 
     const updateTime = () => {
       try {
-        const t = Number(playerRef.current?.getCurrentTime?.() ?? 0);
+        const player = playerRef.current;
+        const t = Number(player?.getCurrentTime?.() ?? 0);
         if (Number.isFinite(t)) setCurrentTime(t);
       } catch {}
+    };
+
+    const updateDuration = () => {
+      updateTime();
+      const player = playerRef.current;
+      if (player?.getVideoData?.()?.video_id !== videoId) return;
+      const seconds = Number(player.getDuration?.());
+      if (!Number.isFinite(seconds) || seconds <= 0) return;
+      setMediaDuration((previous) =>
+        previous.videoId === videoId && previous.seconds === seconds ? previous : { videoId, seconds });
     };
 
     const startRafLoop = () => {
@@ -163,27 +182,28 @@ export function useYouTubeIframe(videoId: string, options?: Options): PlayerApi 
       rafId = window.requestAnimationFrame(tick);
     };
 
-    updateTime();
+    updateDuration();
     startRafLoop();
-    intervalId = window.setInterval(updateTime, 400);
+    intervalId = window.setInterval(updateDuration, 400);
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
       if (intervalId) window.clearInterval(intervalId);
     };
-  }, [isReady, isPlaying]);
+  }, [isReady, isPlaying, videoId]);
 
   const api = useMemo<PlayerApi>(() => {
     return {
       isReady,
       isPlaying,
       currentTime,
+      duration,
       play: () => playerRef.current?.playVideo(),
       pause: () => playerRef.current?.pauseVideo(),
       toggle: () => (isPlaying ? playerRef.current?.pauseVideo() : playerRef.current?.playVideo()),
       mountRef,
     };
-  }, [isReady, isPlaying, currentTime]);
+  }, [isReady, isPlaying, currentTime, duration]);
 
   return api;
 }

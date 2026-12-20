@@ -4,6 +4,7 @@ import Home from "./pages/Home";
 import Player from "./pages/Player";
 import type { PlaylistItem } from "./types/youtube";
 import { fetchPlaylistItems, parsePlaylistIdFromUrl } from "./lib/youtube";
+import { playableVideoIds, shuffleQueue } from "./lib/shuffle";
 
 export type ViewState =
   | { screen: "home" }
@@ -13,13 +14,26 @@ export type ViewState =
       items: PlaylistItem[];
       shuffledIds: string[];
       currentIndex: number;
+      playedIds: string[];
     };
 
 export default function App() {
-const [state, setState] = useState<ViewState>({ screen: "home" });
+  const [state, setState] = useState<ViewState>({ screen: "home" });
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [bootingFromUrl, setBootingFromUrl] = useState(false);
+
+  useEffect(() => {
+    if (state.screen !== "player") return;
+    try {
+      sessionStorage.setItem(`ytshuffle_history_${state.playlistId}`, JSON.stringify({
+        playedIds: state.playedIds,
+        lastVideoId: state.shuffledIds[state.currentIndex],
+      }));
+    } catch {
+      // The current shuffle still works when browser storage is unavailable.
+    }
+  }, [state]);
 
   useEffect(() => {
     // Direct link support: /player?list=PLAYLIST_ID (or full playlist url encoded)
@@ -78,18 +92,28 @@ const [state, setState] = useState<ViewState>({ screen: "home" });
 
     try {
       const items = await fetchPlaylistItems(playlistId);
-      if (items.length === 0) {
+      const ids = playableVideoIds(items);
+      if (ids.length === 0) {
         setGlobalError("Playlist vuota o non accessibile (privata/non trovata).");
         setIsLoading(false);
         return;
       }
 
-      const uniqueVideoIds = Array.from(new Set(items.map((x) => x.videoId)));
-      const shuffled = shuffleArray(uniqueVideoIds);
+      let playedIds: string[] = [];
+      let lastVideoId: string | undefined;
+      try {
+        const history = JSON.parse(sessionStorage.getItem(`ytshuffle_history_${playlistId}`) ?? "null");
+        if (Array.isArray(history?.playedIds)) {
+          playedIds = [...new Set<string>(history.playedIds.filter((id: unknown) => typeof id === "string"))];
+        }
+        if (typeof history?.lastVideoId === "string") lastVideoId = history.lastVideoId;
+      } catch {
+        // A missing or invalid history starts a fresh shuffle.
+      }
 
-      setState({ screen: "player", playlistId, items, shuffledIds: shuffled, currentIndex: 0 });
+      setState({ screen: "player", playlistId, items, ...shuffleQueue(ids, playedIds, lastVideoId) });
       setIsLoading(false);
-} catch (e: unknown) {
+    } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Errore sconosciuto.";
       setGlobalError(msg);
       setIsLoading(false);
@@ -102,75 +126,33 @@ const [state, setState] = useState<ViewState>({ screen: "home" });
   }
 
   function setCurrentByVideoId(videoId: string) {
-    if (state.screen !== "player") return;
-    const idx = state.shuffledIds.findIndex((id) => id === videoId);
-    if (idx < 0) return;
-    setState({ ...state, currentIndex: idx });
+    setState((previous) => {
+      if (previous.screen !== "player") return previous;
+      const index = previous.shuffledIds.indexOf(videoId);
+      return index < 0 ? previous : selectIndex(previous, index);
+    });
   }
-
-
-  const itemsById = useMemo(() => {
-    if (state.screen !== "player") return new Map<string, PlaylistItem>();
-    const m = new Map<string, PlaylistItem>();
-    for (const it of state.items) m.set(it.videoId, it);
-    return m;
-  }, [state]);
-
-  function isPlayable(videoId: string) {
-    const it = itemsById.get(videoId);
-    if (!it) return false;
-    const t = (it.title || "").toLowerCase();
-    if (t === "private video" || t === "deleted video") return false;
-    if (t.includes("private video") || t.includes("deleted video")) return false;
-    return true;
-  }
-
 
   function next() {
-    if (state.screen !== "player") return;
-
-    let i = state.currentIndex;
-    const last = state.shuffledIds.length - 1;
-
-    while (i < last) {
-      i += 1;
-      const id = state.shuffledIds[i];
-      if (isPlayable(id)) {
-        setState({ ...state, currentIndex: i });
-        return;
-      }
-    }
-
-    // fallback: stay where you are if no playable item ahead
+    setState((previous) => {
+      if (previous.screen !== "player" || previous.currentIndex === previous.shuffledIds.length - 1) return previous;
+      return selectIndex(previous, previous.currentIndex + 1);
+    });
   }
 
   function prev() {
-    if (state.screen !== "player") return;
-
-    let i = state.currentIndex;
-
-    while (i > 0) {
-      i -= 1;
-      const id = state.shuffledIds[i];
-      if (isPlayable(id)) {
-        setState({ ...state, currentIndex: i });
-        return;
-      }
-    }
-
-    // If we reached the start, ensure we're on the first playable item (or stay at 0)
-    if (state.shuffledIds.length > 0 && isPlayable(state.shuffledIds[0])) {
-      setState({ ...state, currentIndex: 0 });
-    }
+    setState((previous) => {
+      if (previous.screen !== "player" || previous.currentIndex === 0) return previous;
+      return selectIndex(previous, previous.currentIndex - 1);
+    });
   }
 
-  function reshuffleKeepCurrent() {
+  function reshuffle() {
     if (state.screen !== "player") return;
-    const uniqueIds = Array.from(new Set(state.items.map((x) => x.videoId)));
-    const newOrder = shuffleArray(uniqueIds);
-    // On reshuffle we restart from the first video of the new order
-    setState({ ...state, shuffledIds: newOrder, currentIndex: 0 });
+    const ids = playableVideoIds(state.items);
+    setState({ ...state, ...shuffleQueue(ids, state.playedIds, state.shuffledIds[state.currentIndex]) });
   }
+
   const isDirectPlayerLink = (() => {
     try {
       const p = new URLSearchParams(window.location.search);
@@ -249,13 +231,12 @@ const [state, setState] = useState<ViewState>({ screen: "home" });
               className="mt-8"
             >
               <Player
-                playlistId={state.playlistId}
                 items={state.items}
                 shuffledIds={state.shuffledIds}
                 currentIndex={state.currentIndex}
                 onPrev={prev}
                 onNext={next}
-                onReshuffle={reshuffleKeepCurrent}
+                onReshuffle={reshuffle}
                 onSelectVideo={setCurrentByVideoId}
                 onBackHome={goHome}
               />
@@ -267,20 +248,11 @@ const [state, setState] = useState<ViewState>({ screen: "home" });
   );
 }
 
-
-
-function shuffleArray<T>(input: T[]): T[] {
-  const arr = input.slice(); // copy
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
+function selectIndex(state: Extract<ViewState, { screen: "player" }>, currentIndex: number) {
+  const id = state.shuffledIds[currentIndex];
+  const playedIds = state.playedIds.includes(id) ? state.playedIds : [...state.playedIds, id];
+  return { ...state, currentIndex, playedIds };
 }
-
-
-
-
 
 function LoadingScreen() {
   return (

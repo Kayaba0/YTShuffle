@@ -10,9 +10,10 @@ import {
 } from "react-icons/fi";
 import type { PlaylistItem } from "../types/youtube";
 import { useYouTubeIframe } from "../lib/useYouTubeIframe";
+import { bestLyrics, fetchLyrics, type LyricsMatches } from "../lib/lyrics";
+import { getTrackInfo } from "../lib/track";
 
 type Props = {
-  playlistId: string;
   items: PlaylistItem[];
   shuffledIds: string[];
   currentIndex: number;
@@ -23,22 +24,12 @@ type Props = {
   onBackHome: () => void;
 };
 
-type LyricLine = {
-  time: number;
-  text: string;
+type LyricsResult = {
+  videoId: string;
+  matches: LyricsMatches | null;
 };
 
-type LyricsState = {
-  plainLyrics: string;
-  syncedLyrics: string;
-  sourceLabel: string;
-};
-
-const EMPTY_LYRICS: LyricsState = {
-  plainLyrics: "Lyrics non trovate.",
-  syncedLyrics: "",
-  sourceLabel: "",
-};
+const NO_MATCHES: LyricsMatches = { records: [], inferred: false };
 
 export default function Player(props: Props) {
   const { items, shuffledIds, currentIndex } = props;
@@ -47,8 +38,11 @@ export default function Player(props: Props) {
   const currentItem = items.find((x) => x.videoId === currentVideoId) ?? items[0];
 
   const [showLyrics, setShowLyrics] = useState(false);
-  const [lyricsState, setLyricsState] = useState<LyricsState>(EMPTY_LYRICS);
-  const [loadingLyrics, setLoadingLyrics] = useState(false);
+  const [lyricsResult, setLyricsResult] = useState<LyricsResult | null>(null);
+  const title = currentItem.title;
+  const channelTitle = currentItem.channelTitle;
+  const track = useMemo(() => getTrackInfo(title, channelTitle), [title, channelTitle]);
+  const monochromeUrl = `https://monochrome.st/search/${encodeURIComponent(track.search || title)}`;
 
   const yt = useYouTubeIframe(currentVideoId, {
     onEnded: props.onNext,
@@ -78,49 +72,44 @@ export default function Player(props: Props) {
     });
 
     return () => cancelAnimationFrame(id);
-  }, [currentIndex]);
+  }, [currentIndex, shuffledIds]);
 
-  const lyricsCacheRef = useRef<Map<string, LyricsState>>(new Map());
+  const lyricsCacheRef = useRef(new Map<string, LyricsMatches>());
 
   useEffect(() => {
-    if (!showLyrics || !currentItem?.title) return;
+    if (!showLyrics) return;
 
-    let cancelled = false;
-    const cacheKey = currentItem.videoId;
-    const cached = lyricsCacheRef.current.get(cacheKey);
+    const cached = lyricsCacheRef.current.get(currentVideoId);
     if (cached) {
-      setLyricsState(cached);
+      setLyricsResult({ videoId: currentVideoId, matches: cached });
       return;
     }
 
-    async function fetchLyrics() {
-      setLoadingLyrics(true);
-      setLyricsState({ plainLyrics: "", syncedLyrics: "", sourceLabel: "" });
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 8000);
+    let active = true;
+    setLyricsResult(null);
 
-      try {
-        const queries = buildLyricsQueries(currentItem.title, currentItem.channelTitle);
-        const result = await fetchLyricsFromQueries(queries, currentItem.title, currentItem.channelTitle);
-        const finalState = result ?? EMPTY_LYRICS;
-
-        if (!cancelled) {
-          lyricsCacheRef.current.set(cacheKey, finalState);
-          setLyricsState(finalState);
-        }
-      } catch {
-        if (!cancelled) setLyricsState({ plainLyrics: "Errore nel recupero lyrics.", syncedLyrics: "", sourceLabel: "" });
-      } finally {
-        if (!cancelled) setLoadingLyrics(false);
-      }
-    }
-
-    fetchLyrics();
+    fetchLyrics(track, controller.signal).then((matches) => {
+      if (!active) return;
+      if (matches.records.length) lyricsCacheRef.current.set(currentVideoId, matches);
+      setLyricsResult({ videoId: currentVideoId, matches });
+    }).catch(() => {
+      if (active) setLyricsResult({ videoId: currentVideoId, matches: null });
+    }).finally(() => window.clearTimeout(timeout));
 
     return () => {
-      cancelled = true;
+      active = false;
+      window.clearTimeout(timeout);
+      controller.abort();
     };
-  }, [showLyrics, currentItem?.videoId, currentItem?.title, currentItem?.channelTitle]);
+  }, [showLyrics, currentVideoId, track]);
 
-  const syncedLines = useMemo(() => parseSyncedLyrics(lyricsState.syncedLyrics), [lyricsState.syncedLyrics]);
+  const result = lyricsResult?.videoId === currentVideoId ? lyricsResult : null;
+  const { syncedLines, plainLyrics } = useMemo(
+    () => bestLyrics(result?.matches ?? NO_MATCHES, yt.duration),
+    [result, yt.duration],
+  );
   const activeLyricIndex = useMemo(() => {
     if (!syncedLines.length) return -1;
 
@@ -142,68 +131,39 @@ export default function Player(props: Props) {
     return idx;
   }, [syncedLines, yt.currentTime]);
 
-  const mobileLyricsScrollRef = useRef<HTMLDivElement | null>(null);
-  const desktopLyricsScrollRef = useRef<HTMLDivElement | null>(null);
-  const mobileActiveLineRefs = useRef<Record<number, HTMLDivElement | null>>({});
-  const desktopActiveLineRefs = useRef<Record<number, HTMLDivElement | null>>({});
-  const previousMobileActiveLyricIndexRef = useRef(-1);
-  const previousDesktopActiveLyricIndexRef = useRef(-1);
+  const lyricsScrollRef = useRef<HTMLDivElement>(null);
+  const activeLineRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    lyricsScrollRef.current?.scrollTo({ top: 0 });
+  }, [currentVideoId, showLyrics, result]);
 
   useEffect(() => {
-    previousMobileActiveLyricIndexRef.current = -1;
-    previousDesktopActiveLyricIndexRef.current = -1;
-  }, [currentVideoId, showLyrics, lyricsState.syncedLyrics]);
+    const container = lyricsScrollRef.current;
+    const line = activeLineRef.current;
+    if (!showLyrics || !container || !line) return;
 
-  useEffect(() => {
-    if (!showLyrics || activeLyricIndex < 0) return;
-    if (previousMobileActiveLyricIndexRef.current === activeLyricIndex) return;
-    previousMobileActiveLyricIndexRef.current = activeLyricIndex;
-
-    const container = mobileLyricsScrollRef.current;
-    const line = mobileActiveLineRefs.current[activeLyricIndex];
-    if (!container || !line) return;
-
-    const containerTop = container.scrollTop;
-    const containerBottom = containerTop + container.clientHeight;
-    const lineTop = line.offsetTop;
-    const lineBottom = lineTop + line.offsetHeight;
-    const upperBand = containerTop + container.clientHeight * 0.2;
-    const lowerBand = containerTop + container.clientHeight * 0.8;
-    const targetTop = Math.max(0, lineTop - container.clientHeight * 0.24);
-
-    if (lineTop < upperBand || lineBottom > lowerBand || lineTop < containerTop || lineBottom > containerBottom) {
-      container.scrollTo({ top: targetTop, behavior: "smooth" });
+    const upperBand = container.scrollTop + container.clientHeight * 0.2;
+    const lowerBand = container.scrollTop + container.clientHeight * 0.8;
+    if (line.offsetTop < upperBand || line.offsetTop + line.offsetHeight > lowerBand) {
+      container.scrollTo({ top: Math.max(0, line.offsetTop - container.clientHeight * 0.24), behavior: "smooth" });
     }
-  }, [activeLyricIndex, showLyrics]);
+  }, [activeLyricIndex, showLyrics, syncedLines]);
 
-  useEffect(() => {
-    if (!showLyrics || activeLyricIndex < 0) return;
-    if (previousDesktopActiveLyricIndexRef.current === activeLyricIndex) return;
-    previousDesktopActiveLyricIndexRef.current = activeLyricIndex;
+  function toggleLyrics() {
+    if (!showLyrics && !result?.matches) setLyricsResult(null);
+    setShowLyrics(!showLyrics);
+  }
 
-    const container = desktopLyricsScrollRef.current;
-    const line = desktopActiveLineRefs.current[activeLyricIndex];
-    if (!container || !line) return;
-
-    const containerTop = container.scrollTop;
-    const containerBottom = containerTop + container.clientHeight;
-    const lineTop = line.offsetTop;
-    const lineBottom = lineTop + line.offsetHeight;
-    const upperBand = containerTop + container.clientHeight * 0.22;
-    const lowerBand = containerTop + container.clientHeight * 0.72;
-    const targetTop = Math.max(0, lineTop - container.clientHeight * 0.22);
-
-    if (lineTop < upperBand || lineBottom > lowerBand || lineTop < containerTop || lineBottom > containerBottom) {
-      container.scrollTo({ top: targetTop, behavior: "auto" });
-    }
-  }, [activeLyricIndex, showLyrics]);
-
-  const mainColumn = (
-    <div className="w-full max-w-5xl space-y-4 overflow-visible">
+  return (
+    <div className={[
+      "mx-auto flex w-full max-w-5xl flex-col gap-4 pb-6",
+      showLyrics && "lg:grid lg:max-w-7xl lg:grid-cols-[minmax(0,1fr)_minmax(17rem,30%)] lg:grid-rows-[auto_auto_1fr]",
+    ].filter(Boolean).join(" ")}>
       <button
         type="button"
         onClick={props.onBackHome}
-        className="inline-flex items-center justify-center rounded-2xl border border-white/10 bg-black/35 backdrop-blur-glass h-11 w-11 hover:bg-white/10 transition"
+        className="inline-flex items-center justify-center self-start rounded-2xl border border-white/10 bg-black/35 backdrop-blur-glass h-11 w-11 lg:col-span-2 hover:bg-white/10 transition"
         aria-label="Torna alla home"
         title="Torna alla home"
       >
@@ -223,13 +183,14 @@ export default function Player(props: Props) {
 
           <button
             type="button"
-            onClick={() => setShowLyrics((v) => !v)}
+            onClick={toggleLyrics}
+            aria-pressed={showLyrics}
             className={[
               "shrink-0 rounded-2xl px-4 py-2 text-xs font-semibold tracking-[0.18em] backdrop-blur-glass transition",
               showLyrics
                 ? "border-white/20 bg-white/14 text-white hover:bg-white/18"
                 : "border-white/10 bg-black/35 text-white/85 hover:bg-white/10",
-              "border xl:border-white/10 xl:bg-black/35 xl:text-white/85 xl:hover:bg-white/10",
+              "border",
             ].join(" ")}
           >
             LYRICS
@@ -242,8 +203,8 @@ export default function Player(props: Props) {
           </div>
         </div>
 
-        <div className="mt-4 flex items-center justify-center">
-          <div className="inline-flex items-center gap-2 rounded-2xl border border-white/10 bg-black/20 p-2">
+        <div className="mt-4 grid grid-cols-[1fr_auto] items-center gap-2 sm:grid-cols-[1fr_auto_1fr]">
+          <div className="inline-flex w-fit items-center gap-1 rounded-2xl border border-white/10 bg-black/20 p-1.5 sm:col-start-2 sm:gap-2 sm:p-2">
             <GlassIconButton onClick={props.onPrev} label="Prev" icon={<FiSkipBack />} tone="cool" />
             <GlassIconButton
               onClick={yt.toggle}
@@ -253,52 +214,62 @@ export default function Player(props: Props) {
               big
             />
             <GlassIconButton onClick={props.onNext} label="Next" icon={<FiSkipForward />} tone="cool" />
-            <div className="mx-1 h-7 w-px bg-white/10" />
+            <div className="h-7 w-px bg-white/10 sm:mx-1" />
             <GlassIconButton onClick={props.onReshuffle} label="Reshuffle" icon={<FiShuffle />} tone="purple" />
           </div>
+          <a
+            href={monochromeUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Cerca il brano su Monochrome (nuova scheda)"
+            title="Cerca il brano su Monochrome"
+            className="inline-flex h-10 w-10 items-center justify-center justify-self-end rounded-2xl border border-white/10 bg-black/35 transition hover:bg-white/10"
+          >
+            <img src="/monochrome.svg" alt="" className="h-[21px] w-[21px]" />
+          </a>
         </div>
       </div>
 
       {showLyrics && (
-        <div className="xl:hidden rounded-[28px] border border-white/10 bg-white/5 shadow-glass backdrop-blur-glass p-4 md:p-6">
-          <div
-            ref={mobileLyricsScrollRef}
-            className="max-h-[60vh] overflow-y-auto overflow-x-hidden overscroll-contain pr-2"
-          >
-            {loadingLyrics ? (
-              <div className="pt-2 text-sm text-white/60">Loading lyrics...</div>
-            ) : syncedLines.length > 0 ? (
-              <div className="space-y-2 pb-2">
-                {syncedLines.map((line, index) => {
-                  const active = index === activeLyricIndex;
-                  const passed = index < activeLyricIndex;
-                  return (
-                    <div
-                      key={`${line.time}-${index}`}
-                      ref={(node) => {
-                        mobileActiveLineRefs.current[index] = node;
-                      }}
-                      className={[
-                        "rounded-2xl px-3 py-2 text-[14px] leading-[1.35] transition-colors duration-75",
-                        active
-                          ? "border border-white/30 bg-white/[0.05] text-white shadow-[0_0_0_1px_rgba(255,255,255,0.07)]"
-                          : passed
-                          ? "border border-transparent text-white/70"
-                          : "border border-transparent text-white/48",
-                      ].join(" ")}
-                    >
-                      {line.text}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="whitespace-pre-wrap break-words text-[14px] leading-[1.35] text-white/78">
-                {lyricsState.plainLyrics || "Lyrics non trovate."}
-              </div>
-            )}
+        <aside aria-label="Testo del brano" className="relative min-w-0 lg:col-start-2 lg:row-start-2 lg:row-span-2">
+          <div className="rounded-[28px] border border-white/10 bg-white/5 shadow-glass backdrop-blur-glass p-4 md:p-5 lg:absolute lg:inset-0">
+            <div
+              ref={lyricsScrollRef}
+              className="relative max-h-[60vh] overflow-y-auto overscroll-contain pr-2 lg:h-full lg:max-h-none"
+            >
+              {!result ? (
+                <p role="status" className="text-sm text-white/60">Caricamento del testo…</p>
+              ) : !result.matches ? (
+                <p role="status" className="text-sm text-white/78">Testo temporaneamente non disponibile. Riapri il pannello per riprovare.</p>
+              ) : syncedLines.length ? (
+                <div className="space-y-2 pb-2">
+                  {syncedLines.map((line, index) => {
+                    const active = index === activeLyricIndex;
+                    return (
+                      <div
+                        key={`${line.time}-${index}`}
+                        ref={active ? activeLineRef : undefined}
+                        aria-current={active ? "true" : undefined}
+                        className={[
+                          "rounded-2xl border px-3 py-2 text-sm leading-[1.35] transition-colors duration-75",
+                          active
+                            ? "border-white/30 bg-white/5 text-white"
+                            : index < activeLyricIndex
+                              ? "border-transparent text-white/70"
+                              : "border-transparent text-white/50",
+                        ].join(" ")}
+                      >
+                        {line.text}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="whitespace-pre-wrap break-words text-sm leading-[1.35] text-white/80">{plainLyrics}</p>
+              )}
+            </div>
           </div>
-        </div>
+        </aside>
       )}
 
       <div className="rounded-[28px] border border-white/10 bg-white/5 shadow-glass backdrop-blur-glass p-4 md:p-6">
@@ -312,7 +283,7 @@ export default function Player(props: Props) {
           </div>
         </div>
 
-        <div ref={listRef} className="mt-4 h-[560px] overflow-y-auto overflow-x-hidden pr-1">
+        <div ref={listRef} className="relative mt-4 h-[560px] overflow-y-auto overflow-x-hidden pr-1">
           <div className="space-y-4">
             {orderedList.map(({ idx, item }) => {
               const it = item!;
@@ -376,213 +347,6 @@ export default function Player(props: Props) {
       </div>
     </div>
   );
-
-  return (
-    <div className="flex justify-center">
-      <div className="relative w-full max-w-5xl overflow-visible pb-6">
-        {mainColumn}
-
-        {showLyrics && (
-          <div className="pointer-events-none absolute left-[calc(100%+16px)] top-[60px] bottom-6 hidden w-[380px] xl:block">
-            <div className="pointer-events-auto flex h-full flex-col overflow-hidden rounded-[28px] border border-white/10 bg-white/5 p-5 shadow-glass backdrop-blur-glass">
-              <div
-                ref={desktopLyricsScrollRef}
-                className="h-full overflow-y-auto overflow-x-hidden overscroll-contain pr-2"
-              >
-                {loadingLyrics ? (
-                  <div className="pt-2 text-sm text-white/60">Loading lyrics...</div>
-                ) : syncedLines.length > 0 ? (
-                  <div className="space-y-2 pb-2">
-                    {syncedLines.map((line, index) => {
-                      const active = index === activeLyricIndex;
-                      const passed = index < activeLyricIndex;
-                      return (
-                        <div
-                          key={`${line.time}-${index}`}
-                          ref={(node) => {
-                            desktopActiveLineRefs.current[index] = node;
-                          }}
-                          className={[
-                            "rounded-2xl px-3 py-2 text-[14px] leading-[1.35] transition-colors duration-75",
-                            active
-                              ? "border border-white/30 bg-white/[0.05] text-white shadow-[0_0_0_1px_rgba(255,255,255,0.07)]"
-                              : passed
-                              ? "border border-transparent text-white/70"
-                              : "border border-transparent text-white/48",
-                          ].join(" ")}
-                        >
-                          {line.text}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="whitespace-pre-wrap break-words text-[14px] leading-[1.35] text-white/78">
-                    {lyricsState.plainLyrics || "Lyrics non trovate."}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function fetchJson(url: string) {
-  return fetch(url, {
-    headers: {
-      Accept: "application/json",
-    },
-  }).then(async (res) => {
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
-  });
-}
-
-type LrcLibResult = {
-  trackName?: string;
-  artistName?: string;
-  albumName?: string;
-  plainLyrics?: string;
-  syncedLyrics?: string;
-};
-
-async function fetchLyricsFromQueries(queries: string[], title: string, channelTitle: string) {
-  const seen = new Set<string>();
-  const normalizedNeedle = normalizeForSearch(`${title} ${channelTitle}`);
-
-  for (const query of queries) {
-    const trimmed = query.trim();
-    if (!trimmed) continue;
-    const dedupeKey = trimmed.toLowerCase();
-    if (seen.has(dedupeKey)) continue;
-    seen.add(dedupeKey);
-
-    const data = (await fetchJson(`https://lrclib.net/api/search?q=${encodeURIComponent(trimmed)}`)) as LrcLibResult[];
-    if (!Array.isArray(data) || data.length === 0) continue;
-
-    const ranked = data
-      .filter((entry) => entry.plainLyrics || entry.syncedLyrics)
-      .map((entry) => ({
-        entry,
-        score: scoreLyricsCandidate(entry, normalizedNeedle, trimmed),
-      }))
-      .sort((a, b) => b.score - a.score);
-
-    if (!ranked.length) continue;
-    const winner = ranked[0].entry;
-
-    return {
-      plainLyrics: winner.plainLyrics || "Lyrics non trovate.",
-      syncedLyrics: winner.syncedLyrics || "",
-      sourceLabel: `${winner.artistName ?? ""} ${winner.trackName ?? ""}`.trim(),
-    } satisfies LyricsState;
-  }
-
-  return null;
-}
-
-function scoreLyricsCandidate(entry: LrcLibResult, normalizedNeedle: string, query: string) {
-  const hay = normalizeForSearch(`${entry.artistName ?? ""} ${entry.trackName ?? ""} ${entry.albumName ?? ""}`);
-  const queryNorm = normalizeForSearch(query);
-  const queryWords = queryNorm.split(" ").filter(Boolean);
-  const needleWords = normalizedNeedle.split(" ").filter(Boolean);
-
-  let score = 0;
-  for (const word of queryWords) if (hay.includes(word)) score += 6;
-  for (const word of needleWords) if (hay.includes(word)) score += 3;
-  if (hay.includes(queryNorm)) score += 12;
-  if (entry.syncedLyrics) score += 8;
-  return score;
-}
-
-function buildLyricsQueries(title: string, channelTitle: string) {
-  const cleaned = cleanVideoTitle(title);
-  const artistTitle = splitArtistAndTrack(cleaned);
-  const queries = [title, cleaned];
-
-  if (artistTitle) {
-    queries.push(`${artistTitle.artist} ${artistTitle.track}`);
-    queries.push(`${artistTitle.track} ${artistTitle.artist}`);
-  }
-
-  const fallbackChannel = cleanChannelTitle(channelTitle);
-  if (fallbackChannel && !cleaned.toLowerCase().includes(fallbackChannel.toLowerCase())) {
-    queries.push(`${fallbackChannel} ${cleaned}`);
-    if (artistTitle) queries.push(`${fallbackChannel} ${artistTitle.track}`);
-  }
-
-  queries.push(removeFeaturingNoise(cleaned));
-
-  return Array.from(new Set(queries.map((q) => q.trim()).filter(Boolean)));
-}
-
-function cleanVideoTitle(input: string) {
-  return input
-    .replace(/\[[^\]]*\]/g, " ")
-    .replace(/\([^)]*(official|video|visualizer|lyrics?|audio|mv|hd|4k|hq|ver\.?|version|live|remaster(ed)?|performance|prod\.?|feat\.?|ft\.?|sub\.? espanol|english lyrics?|romanized|ost|soundtrack)[^)]*\)/gi, " ")
-    .replace(/\b(official|video|visualizer|lyrics?|audio|mv|hd|4k|hq|remaster(ed)?|performance|prod\.? by|topic)\b/gi, " ")
-    .replace(/[|•]/g, " - ")
-    .replace(/[_]+/g, " ")
-    .replace(/\s{2,}/g, " ")
-    .trim();
-}
-
-function removeFeaturingNoise(input: string) {
-  return input
-    .replace(/\b(feat\.?|ft\.?)\s+[^-–—,(\[]+/gi, " ")
-    .replace(/\s{2,}/g, " ")
-    .trim();
-}
-
-function cleanChannelTitle(input: string) {
-  return input
-    .replace(/\b(official|vevo|topic)\b/gi, " ")
-    .replace(/\s{2,}/g, " ")
-    .trim();
-}
-
-function splitArtistAndTrack(input: string) {
-  const match = input.match(/^(.+?)\s[-–—]\s(.+)$/);
-  if (!match) return null;
-  return {
-    artist: match[1].trim(),
-    track: match[2].trim(),
-  };
-}
-
-function normalizeForSearch(input: string) {
-  return input
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9\s]/g, " ")
-    .replace(/\s{2,}/g, " ")
-    .trim();
-}
-
-function parseSyncedLyrics(input: string): LyricLine[] {
-  if (!input) return [];
-
-  return input
-    .split(/\r?\n/)
-    .map((line) => {
-      const match = line.match(/^\[(\d{2}):(\d{2})(?:\.(\d{2,3}))?\](.*)$/);
-      if (!match) return null;
-      const minutes = Number(match[1]);
-      const seconds = Number(match[2]);
-      const fraction = Number(match[3] ?? "0");
-      const fractionSeconds = String(match[3] ?? "").length === 3 ? fraction / 1000 : fraction / 100;
-      const text = match[4].trim();
-      if (!text) return null;
-      return {
-        time: minutes * 60 + seconds + fractionSeconds,
-        text,
-      } satisfies LyricLine;
-    })
-    .filter((line): line is LyricLine => Boolean(line));
 }
 
 function GlassIconButton({
