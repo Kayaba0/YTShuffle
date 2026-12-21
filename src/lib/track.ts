@@ -9,6 +9,19 @@ export function normalizeTrackText(value: string) {
     .trim();
 }
 
+function omitBracketedText(value: string) {
+  const withoutGroups = value.replace(/\([^()[\]]*\)|\[[^()[\]]*\]/g, " ");
+  if (withoutGroups !== value) return omitBracketedText(withoutGroups);
+  return value.replace(/\s+/g, " ").trim();
+}
+
+export function getSimplifiedTrackSearch({ artist, track, search }: ReturnType<typeof getTrackInfo>) {
+  const title = omitBracketedText(track);
+  if (!normalizeTrackText(title)) return "";
+  const simplified = [omitBracketedText(artist), title].filter(Boolean).join(" - ");
+  return simplified === search ? "" : simplified;
+}
+
 export function getTrackInfo(title: string, channel: string) {
   const cleaned = title
     .replace(/\(([^()]*)\)|\[([^\[\]]*)\]/g, (group, parentheses, brackets) => {

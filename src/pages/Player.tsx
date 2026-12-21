@@ -13,7 +13,7 @@ import {
 import type { PlaylistItem } from "../types/youtube";
 import { useYouTubeIframe } from "../lib/useYouTubeIframe";
 import { bestLyrics, fetchLyrics, type LyricsMatches } from "../lib/lyrics";
-import { getTrackInfo } from "../lib/track";
+import { getSimplifiedTrackSearch, getTrackInfo } from "../lib/track";
 
 type Props = {
   items: PlaylistItem[];
@@ -48,6 +48,7 @@ export default function Player(props: Props) {
   const monochromeUrl = track.search
     ? `https://monochrome.st/search/${encodeURIComponent(track.search)}`
     : "https://monochrome.st/";
+  const simplifiedSearch = useMemo(() => getSimplifiedTrackSearch(track), [track]);
 
   const yt = useYouTubeIframe(currentVideoId, {
     autoplay: !showMonochrome,
@@ -271,6 +272,7 @@ export default function Player(props: Props) {
             <div className="flex items-center gap-1">
               <a
                 href={monochromeUrl}
+                data-monochrome-fallback={simplifiedSearch ? `https://monochrome.st/search/${encodeURIComponent(simplifiedSearch)}` : undefined}
                 target="_blank"
                 rel="noopener noreferrer"
                 title="Apri Monochrome nel browser con il tuo account"
