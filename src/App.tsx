@@ -167,7 +167,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen relative overflow-hidden">
+    <div className="min-h-screen relative overflow-x-clip">
       {/* Backdrop: dark + gradient pink/orange/violet */}
       <div className="absolute inset-0 -z-20">
         <div className="absolute inset-0 bg-gradient-to-b from-neutral-950 via-neutral-950 to-black" />

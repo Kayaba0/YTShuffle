@@ -182,7 +182,7 @@ export default function Player(props: Props) {
       "mx-auto flex w-full flex-col gap-4 pb-6",
       hasSidebar ? "lg:grid" : "max-w-5xl",
       showMonochrome
-        ? "lg:grid-cols-[minmax(0,1fr)_minmax(25rem,45%)]"
+        ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,45%)]"
         : "max-w-6xl lg:grid-cols-[minmax(0,1fr)_minmax(17rem,30%)]",
     ].filter(Boolean).join(" ")}>
       <button
@@ -261,11 +261,12 @@ export default function Player(props: Props) {
           id="monochrome-panel"
           aria-label="Monochrome"
           className={[
-            "min-w-0 overflow-hidden rounded-[28px] border border-white/10 bg-white/5 shadow-glass lg:col-start-2 lg:row-start-2 lg:grid lg:grid-rows-[auto_minmax(0,1fr)]",
+            "min-w-0 overflow-hidden rounded-[28px] border border-white/10 bg-white/5 shadow-glass",
+            "lg:sticky lg:top-4 lg:col-start-2 lg:row-start-2 lg:grid lg:h-full lg:max-h-[calc(100dvh-7rem)] lg:self-start lg:grid-rows-[auto_minmax(0,1fr)]",
             showLyrics ? "lg:row-span-3" : "lg:row-span-2",
           ].filter(Boolean).join(" ")}
         >
-          <div className="flex items-center justify-between gap-2 px-4 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-4 py-2">
             <h2 className="text-sm font-semibold">Monochrome</h2>
             <div className="flex items-center gap-1">
               <a
@@ -289,7 +290,7 @@ export default function Player(props: Props) {
               </button>
             </div>
           </div>
-          <div className="relative h-[min(74vh,720px)] min-h-[26rem] lg:h-auto lg:min-h-0">
+          <div className="relative h-[min(74dvh,720px)] lg:h-auto lg:min-h-0">
             <iframe
               title="Ricerca e riproduzione su Monochrome"
               src={monochromeUrl}
